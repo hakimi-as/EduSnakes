@@ -1025,7 +1025,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 12px;
       min-width: 0;
       overflow: hidden;
       transition: transform 0.1s;
@@ -1258,9 +1258,19 @@
     .wc-desc  { font-family: var(--font-body); font-size: 13px; color: var(--text2); }
 
     /* Mobile stacking */
-    @media (max-width: 680px) {
+    /* Wide laptop screens: board is height-bound with empty side margins,
+       so float the topbar over the canvas area and give its 50px to the board */
+    /* (toggled by BoardRenderer._resize when the side margins are wide enough) */
+    #screen-game-board.bar-float .game-topbar {
+      position: absolute; top: 0; left: 0; right: 280px; z-index: 10;
+      background: transparent; border-bottom: none; pointer-events: none;
+    }
+    #screen-game-board.bar-float .game-topbar > * { pointer-events: auto; }
+
+    /* Phones + portrait tablets: board full width, sidebar scrolls below */
+    @media (max-width: 680px), (orientation: portrait) and (max-width: 1100px) {
       .game-layout   { flex-direction: column; height: auto; overflow-y: auto; }
-      .game-canvas-area { height: 70vw; min-height: 280px; max-height: 70vw; }
+      .game-canvas-area { flex: none; height: auto; padding: 8px; }
       .game-sidebar  { width: 100%; border-left: none; border-top: 1px solid var(--border); }
     }
 
@@ -3938,10 +3948,25 @@ const BoardRenderer = {
   _resize() {
     const area = this.canvas.parentElement;
     if (!area) return;
-    const avail = Math.min(area.offsetWidth - 32, area.offsetHeight - 32);
-    // Leave room for home strip below the board
-    const boardPixels = avail - this._homeH;
-    this.cellSize = Math.max(28, Math.floor(boardPixels / this.cols));
+    const st  = getComputedStyle(area);
+    const w   = area.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
+    // Stacked (phone / portrait tablet): area height follows the canvas, so fit to the viewport instead
+    const stacked = getComputedStyle(area.parentElement).flexDirection === 'column';
+    const scr = document.getElementById('screen-game-board');
+    const floating = scr.classList.contains('bar-float');
+    let h = (stacked ? window.innerHeight - 50 : area.clientHeight)
+          - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom);
+    // Height-bound board with ≥200px side margins: float the 50px topbar into the margin
+    let float = false;
+    if (!stacked) {
+      const hFull = h + (floating ? 0 : 50);
+      const cell  = Math.floor(Math.min(w / this.cols, (hFull - this._homeH) / this.rows));
+      float = (w - cell * this.cols) / 2 >= 200;
+      h = float ? hFull : hFull - 50;
+    }
+    scr.classList.toggle('bar-float', float);
+    // Fit width and height independently; home strip only costs height
+    this.cellSize = Math.max(28, Math.floor(Math.min(w / this.cols, (h - this._homeH) / this.rows)));
     this.canvas.width  = this.cellSize * this.cols;
     this.canvas.height = this.cellSize * this.rows + this._homeH;
     this.draw();
