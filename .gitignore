@@ -12,5 +12,6 @@ Thumbs.db
 # Superpowers / Claude internals (not part of the project)
 .superpowers/
 .remember/
-.claude/
+.claude/settings.local.json
+CLAUDE.local.md
 docs/superpowers/
