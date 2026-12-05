@@ -1,84 +1,62 @@
 # CLAUDE.md
 
-Operating rules for AI coding agents in my projects. Kept short on purpose: every line here costs attention on every task, so it only holds what the code can't tell you. Stack-specific rules live in `.claude/rules/` and load only when matching files are touched. A project's own README or nested `CLAUDE.md` overrides this file; direct instructions in chat override both.
+## What this is
 
-## Why / What / How
+EduSnakes: a classroom Snakes & Ladders game where players earn moves by answering a teacher-built question bank. Live at https://edusnakes.vercel.app. **One static file, `index.html` (~7,400 lines), no build step, no backend, no npm.** All state lives in the browser's `localStorage`. Optional tablet "controller" mode uses PeerJS (WebRTC) from a CDN.
 
-- **Why:** I build and ship small-to-mid full-stack products fast (mobile, web, AI-assisted features), often as portfolio or client work. A working, demoable, explainable result beats a clever one.
-- **What:** Typical stacks are Flutter + Firebase, vanilla JS / Three.js with no build step, Laravel + Livewire, and Python (FastAPI) for ML services. Detect the stack from the repo; don't assume.
-- **How:** Explore, plan, implement, verify. The rest of this file is the exceptions to that default.
+Do not add a bundler, framework, TypeScript, package.json or server. The zero-dependency single-file shape is a product decision (teachers open it from any static host).
 
-## Workflow
+## Commands
 
-1. **Explore first.** Read the relevant code, README and any handoff or notes file before editing. Search for an existing helper or pattern before writing a new one.
-2. **Plan when the change is multi-file, ambiguous, or touches data models, auth or public APIs.** Give a short plan with a recommendation, then proceed. Skip the plan for small, clear fixes.
-3. **Smallest correct change.** No drive-by refactors, renames, reformatting or new abstractions. If you spot adjacent problems, mention them; don't fix them unasked.
-4. **Verify before claiming done** (next section).
-5. **Ask only when blocked** by a decision that is mine to make (product behaviour, schema, destructive action). Otherwise choose the conventional default, say which in one line, and continue.
+```bash
+npx serve .                      # or: python -m http.server 8080   (then open http://localhost:3000 / :8080)
+```
+
+There is no build, lint or test command. Verify by running the app in a browser (see Verification). Don't open `index.html` over `file://`; serve it over HTTP so PeerJS and storage behave like production.
+
+## Things that will bite you
+
+- **Never print or grep-match line 2122.** `DICE_MP3_B64` is a ~36,000-character base64 audio blob on a single line. A bare `grep`/`Read` that touches it floods your context. Search with `grep -n pattern index.html | cut -c1-200`, and `Read` with `offset`/`limit` that skips that line. Same caution for any new `*_B64` constant.
+- **Find code by symbol, not by line number.** The file is edited constantly and numbers drift. Modules are top-level `const X = {` objects: `Store`, `Bank`, `UI`, `QM` (question manager), `GameSetup` (alias `GS`), `BoardGen`, `BoardRenderer`, `Game`, `QuestionPopup`, `Sound`, `BGMusic`, `History`, `Leaderboard`, `Settings`, `Summary`, `Remote_Controller`, `Remote_UI`, `Remote`, `App`. Locate with `grep -n "^const Game = {" index.html`.
+- **All user text must go through `UI.esc()` before entering `innerHTML`.** Teachers import their own question-bank JSON and players type names, so this is the XSS boundary. A previous fix hardened exactly this in the controller question view; don't regress it.
+- **Persistence is `localStorage` only.** The question bank is under `edusnakes_bank` (`STORAGE_KEY`, read/written only via `Store`), the theme under `edusnakes-theme`. Changing the shape of stored data breaks every teacher's saved bank: add fields with defaults on read, never rename or remove, and bump a version/migration rather than assuming a clean slate.
+- **Power-ups are manual-use, via pending flags.** `pendingShield`, `pendingRush`, `pendingExtraTime`, `pendingDoubleRoll` are set when a player activates one and consumed (reset to false) by the next roll/question; they are also reset when a game starts. Freeze works differently: it sets `frozen = true` on the *next player* object, and the turn-advance code clears it when that turn is skipped. A new power-up must set, consume and reset its state in `Game`, or it will leak into later turns. Power-ups are defined in `POWERUPS`; board wildcard squares in `WILDCARDS`. The sidebar lists all of them, not board-specific ones.
+- **Difficulty changes board counts only, not the question pool.** This is intentional. Counts live in `BOARD_COUNTS` (`{l: ladders, s: snakes}` per board size 50/75/100 and easy/medium/hard). Don't "fix" it by filtering questions.
+- **Remote controller mode: the host is authoritative.** `Remote` (PeerJS, room code from `crypto.getRandomValues`) pushes state, questions and results to tablets; controllers only send actions. A controller that disconnects mid-question must not block the host (handled by `_timeUp()` / `__timeout__`). ICE config uses Google STUN plus public TURN relays so it works behind school firewalls; keep TURN, and don't swap PeerJS for another transport without asking. The PeerJS script tag is pinned to `peerjs@1.5.4` with `defer`, and the code guards against it not having loaded.
+- **Phone/tablet layout is controlled by CSS classes toggled from JS** (e.g. `ctrler-q-active` for the compact phone question layout) and by media-query order (the 540px query must sit between 600px and 380px). Changing breakpoint order silently breaks the cascade.
+- **Audio only starts after a user gesture** (`Sound`, `BGMusic`); browsers block it otherwise. All sound is procedural or embedded, with no asset files.
+
+## Code conventions
+
+- Vanilla ES2022 inside one `<script>`. New logic goes inside the owning module object, not as loose globals. Keep the banner-comment section style (`/* ═══ NAME ═══ */`) when adding a module.
+- Inline `onclick="Module.method(...)"` is the existing event pattern; follow it rather than mixing in `addEventListener` for the same screens.
+- Game balance numbers (board counts, timer options, power-up effects) stay in the constants blocks near `BOARD_COUNTS` / `POWERUPS` / `TIMER_OPTIONS`.
+- Match the file's existing CSS-variable theming (`var(--ink2)`, `var(--text2)`); every new UI must work in both dark and light themes.
+- Commit style in this repo: `feat:`, `fix:`, `style:` prefixes, imperative, one logical change per commit.
 
 ## Verification
 
-Done means you ran it and read the output. Find the project's real checks in its README, `package.json`, `pubspec.yaml`, `composer.json` or `Makefile`, and run the ones that apply:
+No automated tests, so verification is manual and must be stated explicitly. After a change, serve the app and:
 
-```bash
-flutter analyze && flutter test        # Flutter
-npm run lint && npm test && npm run build   # Node / Vite
-php artisan test                       # Laravel (Pest)
-ruff check . && pytest                 # Python
-```
+1. Play a full game on the smallest board (50), with at least 2 players, answering one correct and one wrong, and reach a win.
+2. Exercise the feature you touched, plus one edge case (empty question bank, 1 topic, timer expiry, refresh mid-game).
+3. Check the browser console for errors, and test dark and light themes.
+4. If you touched `Remote*`, join a second browser tab or phone as controller via the `?join=` URL and run a question end to end.
+5. Report what you checked and what you did not.
 
-- Bug fixes: reproduce first, find the root cause, fix it, add a regression test if a test harness exists.
-- UI changes: run the app and exercise the changed flow, including one error path and one empty state. Check the browser console / debug output for errors.
-- No test harness (e.g. single-file apps): manually test the golden path plus one edge case and list exactly what you checked.
-- State plainly what you did **not** verify. Never weaken, skip or delete a failing test to get green. Never report success on a failing command.
+## Security
 
-## Code principles
+- Don't read or commit `.env*` or credentials (also blocked in `.claude/settings.json`). This app has no secrets; if one appears, something is wrong.
+- Never write user-supplied strings to the DOM unescaped (see above).
 
-- Match the surrounding code (naming, structure, comment density, idiom). Consistency beats preference.
-- Comments explain *why*, not *what*. No commented-out code or stale TODOs.
-- Handle errors at boundaries (network, storage, permissions, user input) with a visible user message; no empty `catch`.
-- Every async UI action has loading, error and empty states.
-- Treat all external data as untrusted: user input, imported files (e.g. question-bank JSON, receipts), URL params, API and AI output. Validate shape and bounds; escape before rendering (`textContent`, not `innerHTML`).
-- Prefer the platform and dependencies already in the project. Adding a dependency needs a stated reason; some projects are deliberately zero-dependency, so check before adding.
-- Extract magic numbers and balance/config values into named constants in one place.
+## Working agreements
 
-## Security (non-negotiable)
+- Read this file and scan the relevant module before editing; `index.html` is large and tightly coupled, so read the whole function you're changing and its callers.
+- Smallest correct change; no drive-by refactors or reformatting of the 7,000-line file (it wrecks diffs and review).
+- Commit, push or deploy only when asked. Never force-push.
+- Ask only when blocked on a product decision; otherwise pick the sensible default and say which.
+- Windows 11, PowerShell primary shell (Git Bash available). Quote paths.
 
-- Never commit or print secrets: `.env*`, `google-services.json`, `GoogleService-Info.plist`, service-account JSON, API keys, tokens. Use env vars, `--dart-define`, or the host's secret store. Keep an `.env.example` with placeholder values.
-- Access control is enforced server-side (Firestore/Storage rules, Laravel policies/middleware), never only by hiding UI. Default-deny; allow by role or ownership.
-- Don't log tokens or personal data. Request camera, mic and location only when needed, with a fallback if denied.
-- Pin dependency versions (including CDN script tags). Don't add abandoned or unvetted packages.
+## More rules (loaded on demand)
 
-## Git
-
-- `main` is releasable. Use a short-lived branch for anything non-trivial.
-- **Commit, push, merge, deploy and publish only when I ask.** Never force-push, rewrite published history, or bypass hooks/signing.
-- Commits are small and focused; subject in imperative mood, 72 chars or fewer, body explains *why*. Don't mix refactors with behaviour changes.
-- Don't commit build output, dependencies, generated files or large binaries. Verify `.gitignore` before the first commit of a new project.
-
-## Documentation
-
-Update docs in the same change as behaviour. A project README must have: one-line pitch and live link, screenshots, features, stack, **setup/run commands that work from a clean clone**, known limitations, license. Replace framework-template READMEs and set the repo description, homepage and topics.
-
-## Environment
-
-- Windows 11 is my main machine. PowerShell is the default shell; Git Bash is available. Use the right syntax per shell, quote paths, avoid Unix-only tooling in project scripts (provide a `.ps1` or cross-platform npm script).
-- Prefer the dedicated Read / Grep / Glob / Edit tools over shell equivalents. Edit existing files rather than creating new ones, and don't create docs unless asked.
-- At the end of a session, leave a short handoff (state, next steps, non-obvious context) wherever the project keeps one, and read it at the start of the next.
-
-## Hard rules belong in config, not here
-
-Rules with zero exceptions are enforced in `.claude/settings.json` (deny rules for secrets and destructive commands), because instructions in this file are guidance the model can weigh, not guarantees. If a line here keeps being ignored, make it a hook or deny rule instead of adding emphasis.
-
-## Stack rules (load on demand)
-
-Detailed conventions are in `.claude/rules/`, scoped by file path:
-
-- `flutter-firebase.md`: Dart, Provider, Firestore, rules, offline, i18n
-- `web-vanilla.md`: no-build JS/HTML/CSS apps, ES modules, localStorage, Three.js
-- `laravel.md`: PHP 8.x, Laravel, Livewire, Pest
-- `ai-features.md`: ML/OCR/voice/LLM features, FastAPI services, fallbacks
-
-## Maintaining this file
-
-Add a line only when Claude got something wrong that the code couldn't have told it. Before adding, ask: *would removing this cause a mistake?* If not, don't add it. Prune stale or conflicting lines whenever you touch this file; keep it under 200 lines. Personal, uncommitted preferences go in `CLAUDE.local.md` (gitignored).
+Stack conventions for my other project types live in `.claude/rules/` (`flutter-firebase.md`, `web-vanilla.md`, `laravel.md`, `ai-features.md`) and load only when matching files are touched.
